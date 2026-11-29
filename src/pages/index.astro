@@ -276,6 +276,64 @@ const WORKBENCH = "https://lawbench.finddatatech.cloud/d";
         return d.length >= ANCHOR_DIGEST.length && d.indexOf(ANCHOR_DIGEST) === 0;
       }
 
+      // 已发布资产清单（bench-asset-listing）：与首屏/概况带共用同一份 t.
+      // assets（同源铁律）。按 kind 分组；只渲染身份投影（label/version/
+      // digest 短锚/条目数/status），条目的 name/summary 从不出现在载荷里。
+      function renderAssets(t) {
+        var assets = Array.isArray(t.assets) ? t.assets : [];
+        var head =
+          '<h3 class="asset-head">已发布知识资产</h3>' +
+          '<p class="src-note">每项是「种类 × 域」的最新版本（身份 + digest + 条目数）；' +
+          "条目内容不出公开面，深看请进 lawbench 登录面。</p>";
+        if (t.assets_error) {
+          return (
+            head +
+            '<div class="fail-card" role="alert"><p class="fail-title">资产清单不可用 · ' +
+            esc(t.assets_error) +
+            "</p><p>投影端点未返回资产段；不显示旧清单或占位条目。</p></div>"
+          );
+        }
+        if (!assets.length) {
+          return head + '<p class="status">端点可达，但未列出任何已发布资产（以上即端点实况，非本页判断）。</p>';
+        }
+        var groups = {};
+        var order = [];
+        assets.forEach(function (a) {
+          var k = pick(a, "kind") || "—";
+          if (!groups[k]) { groups[k] = []; order.push(k); }
+          groups[k].push(a);
+        });
+        var section = order.map(function (kind) {
+          var items = groups[kind];
+          var label = pick(items[0], "label") || kind;
+          var body = items.map(function (a) {
+            var digest = String(pick(a, "digest") || "");
+            var shortDigest = digest ? digest.slice(0, ANCHOR_DIGEST.length) : "—";
+            var missing = pick(a, "status") === "missing";
+            var statusCell = missing
+              ? '<span class="tier bronze">未核对 · ' + esc(pick(a, "reason") || "missing") + "</span>"
+              : '<span class="tier gold">ok</span>';
+            var n = num(pick(a, "entry_count"));
+            return (
+              "<tr>" +
+              '<td class="mono">' + esc(pick(a, "domain_key") || "—") + "</td>" +
+              '<td class="mono">v' + esc(pick(a, "version") || "—") + "</td>" +
+              '<td class="mono">' + esc(shortDigest) + "</td>" +
+              "<td>" + esc(n == null ? "—" : n) + "</td>" +
+              "<td>" + statusCell + "</td>" +
+              "</tr>"
+            );
+          });
+          return (
+            '<p class="asset-kind">' + esc(label) + " · " + esc(kind) + "</p>" +
+            '<div class="table-wrap"><table class="versions">' +
+            "<thead><tr><th>DOMAIN</th><th>VERSION</th><th>DIGEST</th><th>条目数</th><th>状态</th></tr></thead>" +
+            "<tbody>" + body.join("") + "</tbody></table></div>"
+          );
+        });
+        return head + section.join("");
+      }
+
       function renderOverview(t) {
         var versions = Array.isArray(t.ontology_versions) ? t.ontology_versions : [];
         var rows = versions.map(function (v) {
@@ -309,7 +367,7 @@ const WORKBENCH = "https://lawbench.finddatatech.cloud/d";
         if (tEnt != null) chips += '<span class="stat">实体合计 <b>' + esc(tEnt) + "</b></span>";
         if (tRel != null) chips += '<span class="stat">关系合计 <b>' + esc(tRel) + "</b></span>";
 
-        $data.innerHTML = '<div class="stats">' + chips + "</div>" + table;
+        $data.innerHTML = '<div class="stats">' + chips + "</div>" + table + renderAssets(t);
         $asof.textContent = "as_of " + (pick(t, "as_of") || "未取得") + " · 取自实时概览端点，非本页硬编";
 
         // 首屏横幅与概况带共用这一份 t（design D2）：同一响应渲染两处，不存在两处各自取数。
