@@ -1,0 +1,377 @@
+---
+// 识律法律检索 MCP · 公开评测报告卡（静态数据源：src/data/legal-retrieval-report.json）
+// 数据来自 fd-legal-search-mcp 仓内 eval/latest.json、eval/baseline.json、
+// eval/golden/legal-retrieval.jsonl、tool-surface.json；本页只读仓库内 JSON，不连库。
+import Layout from "../../layouts/layout.astro";
+import report from "../../data/legal-retrieval-report.json";
+
+const fmt = (n: number, digits = 4) => (Number.isFinite(n) ? n.toFixed(digits) : "-");
+const domainOrder = ["case", "guide", "law"] as const;
+const domainLabel: Record<string, { zh: string; en: string }> = {
+  case: { zh: "裁判文书", en: "case" },
+  guide: { zh: "指导案例", en: "guide" },
+  law: { zh: "法律法规", en: "law" },
+};
+const rows = domainOrder
+  .filter((d) => report.domains[d])
+  .map((d) => {
+    const cur = report.domains[d];
+    const base = report.baseline.domains[d]?.ndcg10;
+    const delta = typeof base === "number" ? cur.ndcg10 - base : null;
+    return { id: d, ...domainLabel[d], ...cur, base, delta };
+  });
+const macro = report.core.macro;
+const generatedDate = report.generated_at.replace("T", " ").replace("+00:00", " UTC");
+---
+
+<Layout title="识律法律检索 MCP · 评测报告卡 · 知验台 bench">
+  <main>
+    <nav class="crumbs" aria-label="面包屑">
+      <a href="/">← 知验台 bench</a>
+      <span class="sep">/</span>
+      <span>评测报告卡</span>
+    </nav>
+
+    <header class="report-head">
+      <p class="kicker">EVAL REPORT CARD · 公开评测报告卡</p>
+      <h1>识律法律检索 MCP<br />评测报告卡</h1>
+      <p class="lede">
+        在法条锚定的金集上直调检索工具闭包，逐条计算 nDCG@10 / hit@5 / MRR，
+        按域分解并对照基线。本页只报告<b>检索质量</b>，不评价 LLM 生成答案质量；
+        未实跑的指标不写入。
+      </p>
+      <dl class="meta">
+        <div>
+          <dt>生成时间</dt>
+          <dd class="mono">{generatedDate}</dd>
+        </div>
+        <div>
+          <dt>代码版本</dt>
+          <dd class="mono">{report.source_sha}</dd>
+        </div>
+        <div>
+          <dt>金集规模</dt>
+          <dd>{report.golden.total} 条（case {report.golden.by_domain.case} · guide {report.golden.by_domain.guide} · law {report.golden.by_domain.law}）</dd>
+        </div>
+        <div>
+          <dt>工具面</dt>
+          <dd>{report.tool_surface.expected_tool_count} 个工具（只读标注 {report.tool_surface.read_only}/{report.tool_surface.annotated}）</dd>
+        </div>
+      </dl>
+    </header>
+
+    <section class="hero-metric" aria-label="核心指标">
+      <div class="metric-number">
+        <span class="metric-label">{report.core.metric.toUpperCase()} 宏平均</span>
+        <strong>{fmt(macro)}</strong>
+      </div>
+      <div class="metric-note">
+        <p>
+          三域核心指标等权宏平均：case {fmt(report.core.per_domain.case)}、
+          guide {fmt(report.core.per_domain.guide)}、law {fmt(report.core.per_domain.law)}。
+        </p>
+        <p class="muted">
+          金集锚定当前库实查（<code>eval/golden/legal-retrieval.jsonl</code>）；当语料或排序变更后，
+          应复跑并用 5% 相对降幅门对照 baseline。
+        </p>
+      </div>
+    </section>
+
+    <section class="quality" aria-label="检索质量分域">
+      <div class="band-head">
+        <h2>检索质量（分域）</h2>
+        <span class="asof">数据源：fd-legal-search-mcp · eval/latest.json</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>域</th>
+              <th>nDCG@10</th>
+              <th>hit@5</th>
+              <th>MRR</th>
+              <th>基线 nDCG@10</th>
+              <th>Δ</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr>
+                <td>
+                  <b>{r.zh}</b> <span class="mono domain-id">{r.en}</span>
+                </td>
+                <td class="mono">{fmt(r.ndcg10)}</td>
+                <td class="mono">{fmt(r.hit5)}</td>
+                <td class="mono">{fmt(r.mrr)}</td>
+                <td class="mono">{typeof r.base === "number" ? fmt(r.base) : "-"}</td>
+                <td class={"mono " + (r.delta && r.delta > 0 ? "pos" : r.delta && r.delta < 0 ? "neg" : "")}>
+                  {r.delta === null ? "-" : (r.delta >= 0 ? "+" : "") + fmt(r.delta)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p class="table-note">
+        Δ 为本轮 nDCG@10 相对基线（<code>eval/baseline.json</code>，版本 {report.baseline.source_sha}）的绝对变化。
+      </p>
+    </section>
+
+    <section class="method" aria-label="口径与诚实边界">
+      <h2>口径与诚实边界</h2>
+      <div class="cards">
+        <article class="card">
+          <h3>判定口径</h3>
+          <ul>
+            <li>二元相关：命中金集期望 <code>stable_id</code> 集即相关。</li>
+            <li>排序深度 10；hit 截断 5；MRR 取首个相关结果倒数排名。</li>
+            <li>按域求均值，core 为三域 nDCG@10 等权宏平均。</li>
+          </ul>
+        </article>
+        <article class="card">
+          <h3>金集 v2 说明</h3>
+          <ul>
+            <li>case 域期望锚「标题组」：同标题 48 行在 3700 万语料里语义可互换，锚特定行会误判。</li>
+            <li>剩余 case 失分来自组内行序（PG 任意序 vs 工具排序），非漏检。</li>
+            <li>查询扩展（D3）经论证无增益，记为 deliberate non-do。</li>
+          </ul>
+        </article>
+        <article class="card">
+          <h3>只报检索质量</h3>
+          <ul>
+            <li>本卡不评价生成式回答质量，不把未实跑的指标写进卡里。</li>
+            <li>数据源与复跑脚本均在 <code>fd-legal-search-mcp</code> 仓内。</li>
+            <li>复跑命令：<code>source .env &amp;&amp; python3 eval/run_retrieval_eval.py --baseline eval/baseline.json --out eval/latest.json</code></li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <section class="tools" aria-label="工具面">
+      <div class="band-head">
+        <h2>工具面（{report.tool_surface.expected_tool_count} 个，只读标注 {report.tool_surface.read_only}/{report.tool_surface.annotated}）</h2>
+        <span class="asof">来源：tool-surface.json</span>
+      </div>
+      <ul class="tool-list">
+        {report.tool_surface.tools.map((t) => (
+          <li class="mono">{t}</li>
+        ))}
+      </ul>
+    </section>
+
+    <footer class="report-footer">
+      <span>知验台 bench · 寻数旗下识律线 —— 评测出知识，以本体发布，供多端消费。</span>
+      <span class="links">
+        <a href="/">回到知验台</a>
+        <span class="sep">·</span>
+        <a href="https://lawbench.finddatatech.cloud/workspace">进入良律工作台（需登录）</a>
+      </span>
+    </footer>
+  </main>
+
+  <style>
+    .crumbs {
+      padding: 28px 0 0;
+      font-size: 0.82rem;
+      color: var(--muted);
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .crumbs a { color: var(--blue); text-decoration: none; }
+    .crumbs a:hover { text-decoration: underline; text-underline-offset: 3px; }
+    .sep { color: var(--rule); }
+
+    .report-head { padding: 42px 0 0; }
+    .kicker {
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      letter-spacing: 0.16em;
+      color: var(--muted);
+      margin: 0 0 14px;
+    }
+    .report-head h1 {
+      font-family: var(--display);
+      font-weight: 700;
+      font-size: clamp(2rem, 4.6vw, 3.2rem);
+      line-height: 1.2;
+      letter-spacing: -0.01em;
+      margin: 0 0 18px;
+    }
+    .lede {
+      color: var(--muted);
+      max-width: 66ch;
+      margin: 0;
+      font-size: 1rem;
+    }
+    .lede b { color: var(--ink); font-weight: 500; }
+
+    .meta {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 0;
+      margin: 28px 0 0;
+      border: 1px solid var(--rule);
+      background: var(--panel);
+    }
+    .meta div {
+      padding: 14px 16px;
+      border-right: 1px solid var(--rule);
+      min-width: 0;
+    }
+    .meta div:last-child { border-right: 0; }
+    .meta dt {
+      font-family: var(--mono);
+      font-size: 0.68rem;
+      letter-spacing: 0.12em;
+      color: var(--muted);
+      margin: 0 0 4px;
+    }
+    .meta dd { margin: 0; font-size: 0.86rem; overflow-wrap: anywhere; }
+    .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+    .hero-metric {
+      margin-top: 22px;
+      border: 1px solid var(--rule);
+      border-left: 3px solid var(--blue);
+      background: var(--panel);
+      padding: 24px 26px;
+      display: grid;
+      grid-template-columns: minmax(180px, 260px) 1fr;
+      gap: 24px;
+      align-items: center;
+    }
+    .metric-label {
+      display: block;
+      font-family: var(--mono);
+      font-size: 0.7rem;
+      letter-spacing: 0.14em;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    .metric-number strong {
+      font-family: var(--display);
+      font-size: clamp(2.4rem, 6vw, 3.8rem);
+      line-height: 1;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+      font-weight: 700;
+    }
+    .metric-note p { margin: 0 0 8px; font-size: 0.9rem; }
+    .metric-note p:last-child { margin-bottom: 0; }
+    .muted { color: var(--muted); }
+    .metric-note code, .card code, .table-note code {
+      font-family: var(--mono);
+      font-size: 0.78em;
+      overflow-wrap: anywhere;
+    }
+
+    .quality { margin-top: 44px; }
+    .band-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    .band-head h2 {
+      font-family: var(--display);
+      font-size: 1.4rem;
+      font-weight: 700;
+      margin: 0;
+    }
+    .asof {
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      color: var(--muted);
+      overflow-wrap: anywhere;
+    }
+    .table-wrap { border: 1px solid var(--rule); background: var(--panel); overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { padding: 12px 14px; text-align: left; border-bottom: 1px solid var(--rule); white-space: nowrap; }
+    th {
+      font-family: var(--mono);
+      font-size: 0.7rem;
+      letter-spacing: 0.08em;
+      font-weight: 500;
+      color: var(--muted);
+      background: var(--nested);
+    }
+    tr:last-child td { border-bottom: 0; }
+    td b { font-weight: 500; }
+    .domain-id { color: var(--muted); font-size: 0.78rem; margin-left: 4px; }
+    .pos { color: var(--green); }
+    .neg { color: var(--red); }
+    .table-note { color: var(--muted); font-size: 0.78rem; margin: 10px 0 0; }
+
+    .method { margin-top: 44px; }
+    .method > h2 {
+      font-family: var(--display);
+      font-size: 1.4rem;
+      font-weight: 700;
+      margin: 0 0 12px;
+    }
+    .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+    .card {
+      border: 1px solid var(--rule);
+      background: var(--panel);
+      padding: 18px 18px 16px;
+    }
+    .card h3 {
+      font-family: var(--display);
+      font-size: 1.05rem;
+      margin: 0 0 8px;
+      font-weight: 700;
+    }
+    .card ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 0.84rem; }
+    .card li { margin-bottom: 6px; }
+    .card li:last-child { margin-bottom: 0; }
+
+    .tools { margin-top: 44px; }
+    .tool-list {
+      list-style: none;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 0;
+      margin: 0;
+    }
+    .tool-list li {
+      border: 1px solid var(--rule);
+      background: var(--panel);
+      padding: 6px 10px;
+      font-size: 0.78rem;
+      color: var(--ink);
+    }
+
+    .report-footer {
+      margin-top: 64px;
+      border-top: 1px solid var(--rule);
+      padding-top: 20px;
+      display: flex;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+      color: var(--muted);
+      font-size: 0.8rem;
+    }
+    .report-footer a { color: var(--blue); text-decoration: none; }
+    .report-footer a:hover { text-decoration: underline; text-underline-offset: 3px; }
+    .links { display: flex; gap: 8px; flex-wrap: wrap; }
+
+    @media (max-width: 860px) {
+      .meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .meta div:nth-child(2) { border-right: 0; }
+      .meta div:nth-child(1), .meta div:nth-child(2) { border-bottom: 1px solid var(--rule); }
+      .hero-metric { grid-template-columns: 1fr; gap: 14px; }
+      .cards { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 520px) {
+      .meta { grid-template-columns: 1fr; }
+      .meta div { border-right: 0; border-bottom: 1px solid var(--rule); }
+      .meta div:last-child { border-bottom: 0; }
+    }
+  </style>
+</Layout>
