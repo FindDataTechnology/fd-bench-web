@@ -1,0 +1,5 @@
+schema: domain-pattern-adoption/v1
+domain: bench
+pattern: analysis-workbench@0.4.0
+source: docs/domain-patterns
+updated: '2026-12-31'
